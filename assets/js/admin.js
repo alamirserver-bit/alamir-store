@@ -2,15 +2,15 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const toast = (m) => { $("toast").textContent = m; $("toast").classList.add("show"); setTimeout(() => $("toast").classList.remove("show"), 2500); };
 const run = async (q) => { const { data, error } = await q; if (error) { toast("خطأ: " + error.message); throw error; } return data; };
-const TYPES = { game: "لعبة", device: "جهاز", accessory: "إكسسوار", laptop: "لابتوب", storage: "تخزين", pcacc: "ملحقات" };
+const TYPES = {};
 const STATUS = { new: "جديد", confirmed: "مؤكد", done: "مُسلَّم", cancelled: "ملغى" };
 const field = (n, label, v, type = "text", extra = "") => `<label>${label}<input name="${n}" type="${type}" value="${esc(v)}" ${extra}></label>`;
 const area = (n, label, v) => `<label>${label}<textarea name="${n}" rows="3">${esc(v)}</textarea></label>`;
 const options = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${t}</option>`).join("");
 let db, me, products = [], search = "";
-const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات", pos: "نقطة البيع" };
+const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات", pos: "نقطة البيع", cash: "الصندوق" };
 const ROLES = { customer: "عميل", staff: "موظف", admin: "مدير" };
-const can = (p) => p === "home" || me.role === "admin" || (p !== "users" && me.perms.includes(p === "categories" ? "products" : p));
+const can = (p) => p === "home" || me.role === "admin" || (p !== "users" && me.perms.includes(p === "categories" || p === "moves" ? "products" : p));
 
 const pages = {
   async users() {
@@ -41,10 +41,11 @@ const pages = {
 const rows = () => products.filter((p) => p.title.toLowerCase().includes(search.toLowerCase())).map((p) =>
   `<li><div class="pt"><b>${esc(p.title)}</b><small>${TYPES[p.type]} · ${esc(p.platform)} · ${p.price}${p.active ? "" : " · مخفي"}</small></div><button class="ghost sm" data-edit="${esc(p.id)}">تعديل</button><button class="ghost sm del" data-del="${esc(p.id)}">حذف</button></li>`).join("") || "<li>لا توجد منتجات.</li>";
 function edit(id) {
-  const p = products.find((x) => x.id === id) || { type: "game", platform: "PC", hue: 210, active: true };
+  if (!Object.keys(TYPES).length) return toast("أضف قسماً أولاً من صفحة الأقسام");
+  const p = products.find((x) => x.id === id) || { platform: "", hue: 210, active: true };
   $("view").innerHTML = `<form class="panel" id="prod" data-id="${esc(p.id)}" data-img="${esc(p.img)}"><h2>${p.id ? "تعديل منتج" : "منتج جديد"}</h2>
     <label>النوع<select name="type">${options(TYPES, p.type)}</select></label>${field("title", "الاسم", p.title, "text", "required")}
-    ${field("platform", "المنصّة (PS5, PS4, PS3, PC, LAPTOP…)", p.platform, "text", "required")}${field("price", "السعر", p.price, "number", "required min=0 step=any")}
+    ${field("platform", "المنصّة أو الماركة (اختياري)", p.platform)}${field("price", "السعر", p.price, "number", "required min=0 step=any")}
     ${field("old_price", "السعر قبل الخصم (للعروض)", p.old_price, "number", "min=0 step=any")}
     ${field("stock", "الكمية (اتركها فارغة إن لم تتابع المخزون)", p.stock, "number", "min=0")}${field("genre", "التصنيف", p.genre)}
     ${area("desc", "الوصف", p.desc)}${area("specs", "المواصفات (سطر لكل مواصفة)", p.specs)}<label>صورة<input name="file" type="file" accept="image/*"></label>

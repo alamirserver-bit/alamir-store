@@ -10,7 +10,7 @@ pages.products = async () => { await loadCats(); return productsPage(); };
 pages.categories = async () => {
   await loadCats();
   return `<div class="panel"><p class="note">القسم الجديد يظهر في قائمة المتجر، وتختاره عند إضافة المنتج.</p>
-    <ul class="plist">${cats.map((c) => `<li><div class="pt"><input value="${esc(c.name)}" id="cat-${c.id}"></div><button class="ghost sm" data-savecat="${c.id}">حفظ</button>${c.builtin ? "" : `<button class="ghost sm del" data-delcat="${c.id}">حذف</button>`}</li>`).join("")}</ul>
+    <ul class="plist">${cats.map((c) => `<li><div class="pt"><input value="${esc(c.name)}" id="cat-${c.id}"></div><button class="ghost sm" data-savecat="${c.id}">حفظ</button><button class="ghost sm del" data-delcat="${c.id}">حذف</button></li>`).join("")}</ul>
     <label>قسم جديد<input id="newcat" maxlength="40"></label><button class="buy" data-addcat>إضافة</button></div>`;
 };
 
@@ -30,7 +30,7 @@ pages.pos = async () => {
   const mine = await run(db.from("orders").select("total").eq("cashier_id", me.id).eq("status", "done").gte("created_at", today.toISOString()));
   bill = {};
   setTimeout(drawBill);
-  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (اختياري)<input id="cust"></label>
+  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (مطلوب للآجل)<input id="cust"></label><label>طريقة الدفع<select id="pay"><option value="cash">نقدي</option><option value="credit">آجل</option><option value="sham">شام كاش</option></select></label>
     <div class="actions"><button class="buy" data-sell>إتمام البيع</button></div><small>مبيعاتك اليوم: ${mine.reduce((s, o) => s + +o.total, 0)}</small><div id="receipt"></div></div><br>
     <div class="panel"><input id="posq" type="search" placeholder="ابحث عن منتج…"><ul class="plist" id="poslist">${posList()}</ul></div>`;
 };
@@ -45,10 +45,9 @@ document.addEventListener("click", async (e) => {
     if (!Object.keys(bill).length) return toast("الفاتورة فارغة");
     b.disabled = true;
     try {
-      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value }));
-      const customer = $("cust").value;
+      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value, pay: $("pay").value }));
       $("view").innerHTML = await pages.pos();
-      $("receipt").innerHTML = `<hr><h2>الأمير تك</h2><p>فاتورة #${sale.id} · ${new Date().toLocaleString("ar")}<br>${esc(customer)}</p>${sale.items.map((i) => `<p>${esc(i.title)}: ${+i.qty} × ${i.price}</p>`).join("")}<h2>المجموع: ${sale.total}</h2><button class="ghost" data-print>طباعة</button>`;
+      $("receipt").innerHTML = invoice(sale);
     } finally { b.disabled = false; }
   }
   else if ("print" in d) window.print();
@@ -60,5 +59,52 @@ document.addEventListener("click", async (e) => {
   }
   else if (d.delcat && confirm("حذف القسم؟ لا يُحذف إن كان فيه منتجات.")) { await run(db.from("categories").delete().eq("id", d.delcat)); show(); }
 });
-document.head.insertAdjacentHTML("beforeend", "<style>@media print{body *{visibility:hidden}#receipt,#receipt *{visibility:visible;color:#000}#receipt{position:fixed;top:0;right:0;width:100%}#receipt button{display:none}}</style>");
+document.head.insertAdjacentHTML("beforeend", "<style>@media print{body *{visibility:hidden}#receipt,#receipt *{visibility:visible;color:#000}#receipt{position:absolute;top:0;right:0;width:100%}#receipt button{display:none}}</style>");
 if (db && ["#pos", "#categories"].includes(location.hash)) show();
+
+// ---------- الفاتورة وطرق الدفع وحركة المواد والصندوق ----------
+const PAY = { cash: "نقدي", credit: "آجل", sham: "شام كاش" };
+const invoice = (s) => `<div class="inv"><h2>الأمير تك</h2><p>دمشق، البحصة، مقابل فرن مرحبا · 0989815272</p><p>فاتورة رقم ${s.id} · ${new Date(s.created_at).toLocaleString("ar-SY")}<br>الزبون: ${esc(s.name || "—")} · الدفع: ${PAY[s.payment] || "—"}</p>
+  <table><tr><th>المادة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>${s.items.map((i) => `<tr><td>${esc(i.title)}</td><td>${+i.qty}</td><td>${+i.price}</td><td>${i.qty * i.price}</td></tr>`).join("")}</table><h2>المجموع: ${+s.total}</h2></div><button class="ghost" data-print>طباعة A5</button>`;
+
+let history_ = [];
+pages.orders = async () => {
+  history_ = await run(db.from("orders").select("*").order("id", { ascending: false }).limit(200));
+  return `<div class="panel"><div id="receipt"></div><ul class="plist">${history_.map((o) => `<li><div class="pt"><b>#${o.id} · ${o.total} · ${esc(o.name || "زائر")} ${esc(o.phone)}</b><small>${new Date(o.created_at).toLocaleString("ar")} · ${o.payment ? PAY[o.payment] : "غير مدفوع"}</small></div>
+    <select data-order="${o.id}">${options(STATUS, o.status)}</select>${o.payment ? "" : `<select data-pay="${o.id}">${options({ "": "تحصيل…", ...PAY }, "")}</select>`}<button class="ghost sm" data-inv="${o.id}">فاتورة</button></li>`).join("") || "<li>لا توجد فواتير بعد.</li>"}</ul></div>`;
+};
+
+pages.moves = async () => {
+  const [p, m] = await Promise.all([run(db.from("products").select("id,title,stock").order("title")), run(db.from("stock_moves").select("*,products(title)").order("id", { ascending: false }).limit(100))]);
+  return `<div class="panel"><h2>حركة المواد</h2><label>المادة<select id="mp">${p.map((x) => `<option value="${esc(x.id)}">${esc(x.title)} (${x.stock ?? 0})</option>`).join("")}</select></label>
+    <label>النوع<select id="mk">${options({ 1: "إدخال", "-1": "إخراج" }, "1")}</select></label><label>الكمية<input id="mq" type="number" min="1" value="1"></label><label>ملاحظة<input id="mn"></label><button class="buy" data-move>تسجيل</button>
+    <ul class="plist">${m.map((x) => `<li><div class="pt"><b>${x.qty > 0 ? "إدخال" : "إخراج"} ${Math.abs(x.qty)} · ${esc(x.products?.title)}</b><small>${new Date(x.created_at).toLocaleString("ar")} ${esc(x.note)}</small></div></li>`).join("")}</ul></div>`;
+};
+
+let day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Damascus" });
+pages.cash = async () => {
+  const [s, all] = await Promise.all([run(db.rpc("cash_day", { d: day })), run(db.from("cash_moves").select("*").order("id", { ascending: false }).limit(200))]);
+  const m = all.filter((x) => new Date(x.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Damascus" }) === day);
+  const rows = [["رصيد أول اليوم", s.opening], ["مبيعات نقدية", s.cash], ["مقبوضات", s.in], ["مصروفات", s.out], ["رصيد الصندوق", s.opening + s.cash + s.in - s.out], ["شام كاش", s.sham], ["آجل", s.credit]];
+  return `<div class="panel" id="receipt"><h2>الحركة اليومية للصندوق</h2><input type="date" id="day" value="${day}">${rows.map(([t, v]) => `<p><b>${t}:</b> ${v}</p>`).join("")}<ul class="plist">${m.map((x) => `<li>${x.kind === "in" ? "قبض" : "صرف"} ${x.amount} · ${esc(x.note)}</li>`).join("")}</ul><button class="ghost" data-print>طباعة A5</button></div><br>
+    <div class="panel"><label>الحركة<select id="ck">${options({ in: "قبض", out: "صرف" }, "in")}</select></label><label>المبلغ<input id="ca" type="number" min="0" step="any"></label><label>البيان<input id="cn"></label><button class="buy" data-cash>تسجيل</button></div>`;
+};
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  if (d.inv) $("receipt").innerHTML = invoice(history_.find((o) => o.id == d.inv));
+  else if ("move" in d) {
+    b.disabled = true;
+    try { await run(db.rpc("stock_move", { pid: $("mp").value, q: $("mk").value * Math.abs(parseInt($("mq").value, 10)), note: $("mn").value })); toast("تم التسجيل"); await show(); } finally { b.disabled = false; }
+  } else if ("cash" in d) {
+    b.disabled = true;
+    try { await run(db.from("cash_moves").insert({ kind: $("ck").value, amount: +$("ca").value, note: $("cn").value })); toast("تم التسجيل"); await show(); } finally { b.disabled = false; }
+  }
+});
+document.addEventListener("change", async (e) => {
+  if (e.target.id === "day" && e.target.value) { day = e.target.value; show(); }
+  if (e.target.dataset.pay && e.target.value) { await run(db.from("orders").update({ payment: e.target.value, paid_at: new Date().toISOString(), status: "done" }).eq("id", e.target.dataset.pay)); show(); }
+});
+document.head.insertAdjacentHTML("beforeend", "<style>.inv table{width:100%;border-collapse:collapse}.inv td,.inv th{border:1px solid #888;padding:4px;text-align:start}@media print{@page{size:A5;margin:10mm}body{background:#fff}#receipt{font-size:11pt}#receipt input{border:0}}</style>");
+if (db && ["#orders", "#moves", "#cash"].includes(location.hash)) show();
