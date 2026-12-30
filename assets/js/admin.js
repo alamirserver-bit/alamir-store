@@ -8,9 +8,9 @@ const field = (n, label, v, type = "text", extra = "") => `<label>${label}<input
 const area = (n, label, v) => `<label>${label}<textarea name="${n}" rows="3">${esc(v)}</textarea></label>`;
 const options = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${t}</option>`).join("");
 let db, me, products = [], search = "";
-const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات" };
+const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات", pos: "نقطة البيع" };
 const ROLES = { customer: "عميل", staff: "موظف", admin: "مدير" };
-const can = (p) => p === "home" || me.role === "admin" || (p !== "users" && me.perms.includes(p));
+const can = (p) => p === "home" || me.role === "admin" || (p !== "users" && me.perms.includes(p === "categories" ? "products" : p));
 
 const pages = {
   async users() {

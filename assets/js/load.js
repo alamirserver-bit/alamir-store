@@ -13,6 +13,15 @@
   } catch (e) { await script("assets/js/data.js"); }
   STORE_DATA.products.forEach(safe); safe(STORE_DATA.settings);
   await script("assets/js/games.js"); await script("assets/js/app.js");
+  // الأقسام المضافة من لوحة التحكم
+  if (url) try {
+    for (const c of await (await api("categories?builtin=eq.false&order=sort")).json()) {
+      safe(c);
+      PAGES["cat_" + c.id] = () => { const l = ALL.filter((p) => p.type === c.id); return `<section class="list"><h1 class="ph">${c.name}</h1><div class="grid">${l.map(card).join("")}</div>${l.length ? "" : '<p class="empty">قريباً.</p>'}</section>`; };
+      document.querySelector("[data-nav='offers']").insertAdjacentHTML("beforebegin", `<a href="#/cat_${c.id}" data-nav="cat_${c.id}">${c.name}</a>`);
+    }
+    dispatchEvent(new HashChangeEvent("hashchange"));
+  } catch (e) {}
   // تسجيل الطلب في لوحة التحكم عند إرساله عبر واتساب
   if (url) document.addEventListener("click", (e) => {
     if (e.target.closest(".sum + .actions a.buy")) api("rpc/place_order", { method: "POST", keepalive: true, body: JSON.stringify({ cart }), headers: token() ? { ...headers, Authorization: "Bearer " + token() } : headers }).catch(() => {});
