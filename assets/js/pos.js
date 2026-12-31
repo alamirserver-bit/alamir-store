@@ -14,13 +14,15 @@ pages.categories = async () => {
     <label>قسم جديد<input id="newcat" maxlength="40"></label><button class="buy" data-addcat>إضافة</button></div>`;
 };
 
+let tier = "retail";
+const priceOf = (p) => (tier === "wholesale" ? wsPrices[p.id] : p.price);
 const posList = (q = "") => stockList.filter((p) => p.title.toLowerCase().includes(q.toLowerCase())).map((p) =>
-  `<li><div class="pt"><b>${esc(p.title)}</b><small>${esc(p.platform)} · ${p.price}${p.stock === null ? "" : " · المتوفر " + p.stock}</small></div><button class="ghost sm" data-add="${esc(p.id)}"${p.stock === 0 ? " disabled" : ""}>أضف</button></li>`).join("");
+  `<li><div class="pt"><b>${esc(p.title)}</b><small>${esc(p.platform)} · ${priceOf(p) ?? "بلا سعر جملة"}${p.stock === null ? "" : " · المتوفر " + p.stock}</small></div><button class="ghost sm" data-add="${esc(p.id)}"${p.stock === 0 || priceOf(p) === undefined ? " disabled" : ""}>أضف</button></li>`).join("");
 function drawBill() {
   let total = 0;
   $("bill").innerHTML = Object.entries(bill).map(([id, n]) => {
-    const p = stockList.find((x) => x.id === id); total += p.price * n;
-    return `<li><div class="pt"><b>${esc(p.title)}</b><small>${n} × ${p.price}</small></div><button class="ghost sm" data-minus="${esc(id)}">−</button></li>`;
+    const p = stockList.find((x) => x.id === id); total += priceOf(p) * n;
+    return `<li><div class="pt"><b>${esc(p.title)}</b><small>${n} × ${priceOf(p)}</small></div><button class="ghost sm" data-minus="${esc(id)}">−</button></li>`;
   }).join("") || "<li>الفاتورة فارغة</li>";
   $("total").textContent = "المجموع: " + total;
 }
@@ -28,13 +30,14 @@ pages.pos = async () => {
   stockList = await run(db.from("products").select("id,title,platform,price,stock").eq("active", true).order("title"));
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const mine = await run(db.from("orders").select("total").eq("cashier_id", me.id).eq("status", "done").gte("created_at", today.toISOString()));
-  bill = {};
+  bill = {}; tier = "retail"; await loadWs();
   setTimeout(drawBill);
-  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (مطلوب للآجل)<input id="cust"></label><label>طريقة الدفع<select id="pay"><option value="cash">نقدي</option><option value="credit">آجل</option><option value="sham">شام كاش</option></select></label>
+  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (مطلوب للآجل)<input id="cust"></label><label>قائمة الأسعار<select id="tier"><option value="retail">مفرق</option><option value="wholesale">جملة</option></select></label><label>طريقة الدفع<select id="pay"><option value="cash">نقدي</option><option value="credit">آجل</option><option value="sham">شام كاش</option></select></label>
     <div class="actions"><button class="buy" data-sell>إتمام البيع</button></div><small>مبيعاتك اليوم: ${mine.reduce((s, o) => s + +o.total, 0)}</small><div id="receipt"></div></div><br>
     <div class="panel"><input id="posq" type="search" placeholder="ابحث عن منتج…"><ul class="plist" id="poslist">${posList()}</ul></div>`;
 };
 
+document.addEventListener("change", (e) => { if (e.target.id === "tier") { tier = e.target.value; bill = {}; drawBill(); $("poslist").innerHTML = posList($("posq").value); } });
 document.addEventListener("input", (e) => { if (e.target.id === "posq") $("poslist").innerHTML = posList(e.target.value); });
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -45,7 +48,7 @@ document.addEventListener("click", async (e) => {
     if (!Object.keys(bill).length) return toast("الفاتورة فارغة");
     b.disabled = true;
     try {
-      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value, pay: $("pay").value }));
+      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value, pay: $("pay").value, price_list: tier }));
       $("view").innerHTML = await pages.pos();
       $("receipt").innerHTML = invoice(sale);
     } finally { b.disabled = false; }
@@ -64,7 +67,7 @@ if (db && ["#pos", "#categories"].includes(location.hash)) show();
 
 // ---------- الفاتورة وطرق الدفع وحركة المواد والصندوق ----------
 const PAY = { cash: "نقدي", credit: "آجل", sham: "شام كاش" };
-const invoice = (s) => `<div class="inv"><h2>الأمير تك</h2><p>دمشق، البحصة، مقابل فرن مرحبا · 0989815272</p><p>فاتورة رقم ${s.id} · ${new Date(s.created_at).toLocaleString("ar-SY")}<br>الزبون: ${esc(s.name || "—")} · الدفع: ${PAY[s.payment] || "—"}</p>
+let invoice = (s) => `<div class="inv"><h2>الأمير تك</h2><p>دمشق، البحصة، مقابل فرن مرحبا · 0989815272</p><p>فاتورة رقم ${s.id} · ${new Date(s.created_at).toLocaleString("ar-SY")}<br>الزبون: ${esc(s.name || "—")} · الدفع: ${PAY[s.payment] || "—"}</p>
   <table><tr><th>المادة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr>${s.items.map((i) => `<tr><td>${esc(i.title)}</td><td>${+i.qty}</td><td>${+i.price}</td><td>${i.qty * i.price}</td></tr>`).join("")}</table><h2>المجموع: ${+s.total}</h2></div><button class="ghost" data-print>طباعة A5</button>`;
 
 let history_ = [];

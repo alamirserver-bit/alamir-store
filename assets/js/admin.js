@@ -83,9 +83,10 @@ document.addEventListener("submit", async (e) => {
     }
     else if (f.id === "set") { await run(db.from("settings").update(v).eq("id", 1)); toast("تم الحفظ"); }
     else {
-      const file = f.elements.file.files[0]; delete v.file;
+      const file = f.elements.file.files[0], ws = v.wholesale; delete v.file; delete v.wholesale;
       Object.assign(v, { price: +v.price, old_price: v.old_price === "" ? null : +v.old_price, stock: v.stock === "" ? null : +v.stock, featured: f.elements.featured.checked, active: f.elements.active.checked, img: file ? await upload(file) : f.dataset.img });
-      await run(f.dataset.id ? db.from("products").update(v).eq("id", f.dataset.id) : db.from("products").insert(v));
+      const saved = await run((f.dataset.id ? db.from("products").update(v).eq("id", f.dataset.id) : db.from("products").insert(v)).select("id").single());
+      await run(+ws > 0 ? db.from("wholesale_prices").upsert({ product_id: saved.id, price: +ws }) : db.from("wholesale_prices").delete().eq("product_id", saved.id));
       toast("تم الحفظ"); await show();
     }
   } finally { btn.disabled = false; }
