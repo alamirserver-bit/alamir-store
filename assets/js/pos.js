@@ -14,30 +14,31 @@ pages.categories = async () => {
     <label>قسم جديد<input id="newcat" maxlength="40"></label><button class="buy" data-addcat>إضافة</button></div>`;
 };
 
-let tier = "retail";
-const priceOf = (p) => (tier === "wholesale" ? wsPrices[p.id] : p.price);
+let tier = "retail", over = {}, custs = [];
+const priceOf = (p) => over[p.id] ?? (tier === "wholesale" ? wsPrices[p.id] : p.price);
 const posList = (q = "") => stockList.filter((p) => p.title.toLowerCase().includes(q.toLowerCase())).map((p) =>
   `<li><div class="pt"><b>${esc(p.title)}</b><small>${esc(p.platform)} · ${priceOf(p) ?? "بلا سعر جملة"}${p.stock === null ? "" : " · المتوفر " + p.stock}</small></div><button class="ghost sm" data-add="${esc(p.id)}"${p.stock === 0 || priceOf(p) === undefined ? " disabled" : ""}>أضف</button></li>`).join("");
 function drawBill() {
   let total = 0;
   $("bill").innerHTML = Object.entries(bill).map(([id, n]) => {
     const p = stockList.find((x) => x.id === id); total += priceOf(p) * n;
-    return `<li><div class="pt"><b>${esc(p.title)}</b><small>${n} × ${priceOf(p)}</small></div><button class="ghost sm" data-minus="${esc(id)}">−</button></li>`;
+    return `<li><div class="pt"><b>${esc(p.title)}</b><small>${n} ×</small> <input type="number" min="0" step="any" data-price="${esc(id)}" value="${priceOf(p) ?? ""}" style="width:110px"></div><button class="ghost sm" data-minus="${esc(id)}">−</button></li>`;
   }).join("") || "<li>الفاتورة فارغة</li>";
-  $("total").textContent = "المجموع: " + total;
+  $("total").textContent = "المجموع: " + total.toLocaleString("en") + " ل.س";
 }
 pages.pos = async () => {
   stockList = await run(db.from("products").select("id,title,platform,price,stock").eq("active", true).order("title"));
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const mine = await run(db.from("orders").select("total").eq("cashier_id", me.id).eq("status", "done").gte("created_at", today.toISOString()));
-  bill = {}; tier = "retail"; await loadWs();
+  bill = {}; over = {}; tier = "retail"; await loadWs(); custs = await run(db.from("customers").select("name,phone").limit(1000));
   setTimeout(drawBill);
-  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (مطلوب للآجل)<input id="cust"></label><label>قائمة الأسعار<select id="tier"><option value="retail">مفرق</option><option value="wholesale">جملة</option></select></label><label>طريقة الدفع<select id="pay"><option value="cash">نقدي</option><option value="credit">آجل</option><option value="sham">شام كاش</option></select></label>
+  return `<div class="panel"><h2>الفاتورة</h2><ul class="plist" id="bill"></ul><h2 id="total"></h2><label>اسم الزبون (مطلوب للآجل)<input id="cust" list="custlist"></label><datalist id="custlist">${custs.map((c) => `<option value="${esc(c.name)}">${esc(c.phone)}</option>`).join("")}</datalist><label>قائمة الأسعار<select id="tier"><option value="retail">مفرق</option><option value="wholesale">جملة</option></select></label><label>طريقة الدفع<select id="pay"><option value="cash">نقدي</option><option value="credit">آجل</option><option value="sham">شام كاش</option></select></label>
     <div class="actions"><button class="buy" data-sell>إتمام البيع</button></div><small>مبيعاتك اليوم: ${mine.reduce((s, o) => s + +o.total, 0)}</small><div id="receipt"></div></div><br>
     <div class="panel"><input id="posq" type="search" placeholder="ابحث عن منتج…"><ul class="plist" id="poslist">${posList()}</ul></div>`;
 };
 
-document.addEventListener("change", (e) => { if (e.target.id === "tier") { tier = e.target.value; bill = {}; drawBill(); $("poslist").innerHTML = posList($("posq").value); } });
+document.addEventListener("change", (e) => { if (e.target.id === "tier") { tier = e.target.value; bill = {}; over = {}; drawBill(); $("poslist").innerHTML = posList($("posq").value); } });
+document.addEventListener("change", (e) => { const id = e.target.dataset.price; if (id) { over[id] = +e.target.value; drawBill(); } });
 document.addEventListener("input", (e) => { if (e.target.id === "posq") $("poslist").innerHTML = posList(e.target.value); });
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -48,7 +49,7 @@ document.addEventListener("click", async (e) => {
     if (!Object.keys(bill).length) return toast("الفاتورة فارغة");
     b.disabled = true;
     try {
-      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value, pay: $("pay").value, price_list: tier }));
+      const sale = await run(db.rpc("pos_sale", { cart: bill, customer: $("cust").value, pay: $("pay").value, price_list: tier, prices: over }));
       $("view").innerHTML = await pages.pos();
       $("receipt").innerHTML = invoice(sale);
     } finally { b.disabled = false; }
@@ -73,7 +74,7 @@ let invoice = (s) => `<div class="inv"><h2>الأمير تك</h2><p>دمشق، �
 let history_ = [];
 pages.orders = async () => {
   history_ = await run(db.from("orders").select("*").order("id", { ascending: false }).limit(200));
-  return `<div class="panel"><div id="receipt"></div><ul class="plist">${history_.map((o) => `<li><div class="pt"><b>#${o.id} · ${o.total} · ${esc(o.name || "زائر")} ${esc(o.phone)}</b><small>${new Date(o.created_at).toLocaleString("ar")} · ${o.payment ? PAY[o.payment] : "غير مدفوع"}</small></div>
+  return `<div class="panel"><div id="receipt"></div><ul class="plist">${history_.map((o) => `<li><div class="pt"><b>#${o.id} · ${o.total} · ${esc(o.name || "زائر")} ${esc(o.phone)} ${esc(o.address)}</b><small>${new Date(o.created_at).toLocaleString("ar")} · ${o.payment ? PAY[o.payment] : "غير مدفوع"}</small></div>
     <select data-order="${o.id}">${options(STATUS, o.status)}</select>${o.payment ? "" : `<select data-pay="${o.id}">${options({ "": "تحصيل…", ...PAY }, "")}</select>`}<button class="ghost sm" data-inv="${o.id}">فاتورة</button></li>`).join("") || "<li>لا توجد فواتير بعد.</li>"}</ul></div>`;
 };
 

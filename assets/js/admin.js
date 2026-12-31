@@ -8,7 +8,7 @@ const field = (n, label, v, type = "text", extra = "") => `<label>${label}<input
 const area = (n, label, v) => `<label>${label}<textarea name="${n}" rows="3">${esc(v)}</textarea></label>`;
 const options = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}"${k === v ? " selected" : ""}>${t}</option>`).join("");
 let db, me, products = [], search = "";
-const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات", pos: "نقطة البيع", cash: "الصندوق" };
+const PERMS = { products: "المنتجات", orders: "الطلبات", settings: "الإعدادات", pos: "نقطة البيع", cash: "الصندوق", customers: "العملاء", profit: "الأرباح" };
 const ROLES = { customer: "عميل", staff: "موظف", admin: "مدير" };
 const can = (p) => p === "home" || me.role === "admin" || (p !== "users" && me.perms.includes(p === "categories" || p === "moves" ? "products" : p));
 
@@ -83,10 +83,11 @@ document.addEventListener("submit", async (e) => {
     }
     else if (f.id === "set") { await run(db.from("settings").update(v).eq("id", 1)); toast("تم الحفظ"); }
     else {
-      const file = f.elements.file.files[0], ws = v.wholesale; delete v.file; delete v.wholesale;
+      const file = f.elements.file.files[0], ws = v.wholesale, cost = v.cost; delete v.cost; delete v.file; delete v.wholesale;
       Object.assign(v, { price: +v.price, old_price: v.old_price === "" ? null : +v.old_price, stock: v.stock === "" ? null : +v.stock, featured: f.elements.featured.checked, active: f.elements.active.checked, img: file ? await upload(file) : f.dataset.img });
       const saved = await run((f.dataset.id ? db.from("products").update(v).eq("id", f.dataset.id) : db.from("products").insert(v)).select("id").single());
       await run(+ws > 0 ? db.from("wholesale_prices").upsert({ product_id: saved.id, price: +ws }) : db.from("wholesale_prices").delete().eq("product_id", saved.id));
+      if (cost !== "") await run(db.from("product_costs").upsert({ product_id: saved.id, cost: +cost }));
       toast("تم الحفظ"); await show();
     }
   } finally { btn.disabled = false; }
